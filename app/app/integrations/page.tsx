@@ -171,12 +171,17 @@ export default async function Integrations({
 
   const now = new Date();
   const githubAppReady = githubAppEnv() !== null;
-  const byProvider = new Map(
-    integrations?.map((integration) => [integration.provider, integration]),
-  );
+  // One connection per tool: the newest live one, or else the newest of any. (After a
+  // reconnect the old, disconnected row stays, and must not hide the new one.)
+  const byProvider = new Map<string, NonNullable<typeof integrations>[number]>();
+  for (const integration of integrations ?? []) {
+    const current = byProvider.get(integration.provider);
+    if (!current || (current.status === "disconnected" && integration.status !== "disconnected"))
+      byProvider.set(integration.provider, integration);
+  }
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") || "http://localhost:3000";
   const statuses = new Map(
-    (integrations ?? [])
+    [...byProvider.values()]
       .filter((i) => i.status !== "disconnected")
       .map((i) => [i.provider, connectionStatus(i, getProvider(i.provider), now)]),
   );

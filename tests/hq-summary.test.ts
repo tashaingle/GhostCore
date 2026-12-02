@@ -62,7 +62,9 @@ describe("HQ summary", () => {
         {organisation_id: ORG, event_type: "analytics.visits.daily_recorded", occurred_at: daysAgo(2), metadata: {activeUsers: 5}},
         {organisation_id: ORG, event_type: "analytics.visits.daily_recorded", occurred_at: daysAgo(9), metadata: {activeUsers: 4}},
         {organisation_id: ORG, event_type: "stripe.payment_succeeded", occurred_at: daysAgo(4), metadata: {currency: "gbp", amountMinor: 5289}},
-        {organisation_id: ORG, event_type: "app_store.downloads.daily_recorded", occurred_at: daysAgo(2), metadata: {sourceEntityName: "Plotly", downloads: 3}},
+        {organisation_id: ORG, event_type: "app_store.downloads.daily_recorded", occurred_at: daysAgo(2), metadata: {sourceEntityName: "Plotly", appId: "6765840050", downloads: 3}},
+        {organisation_id: ORG, event_type: "app_store.sales.daily_recorded", occurred_at: daysAgo(2), metadata: {sourceEntityName: "Plotly", appId: "6765840050", units: 2, subscriptions: 1, proceeds: [{currency: "GBP", amountMinor: 300}, {currency: "USD", amountMinor: 120}]}},
+        {organisation_id: ORG, event_type: "app_store.sales.daily_recorded", occurred_at: daysAgo(3), metadata: {sourceEntityName: "Plotly", appId: "6765840050", units: 1, subscriptions: 1, proceeds: [{currency: "GBP", amountMinor: 249}]}},
         {organisation_id: ORG, event_type: "meta_social.facebook.performance.daily_recorded", occurred_at: daysAgo(0), metadata: {platform: "facebook", sourceEntityName: "RabbitCare.co.uk", metrics: {followers: 734}}},
         {organisation_id: ORG, event_type: "meta_social.facebook.performance.daily_recorded", occurred_at: daysAgo(1), metadata: {platform: "facebook", sourceEntityName: "RabbitCare.co.uk", metrics: {followers: 731}}},
         {organisation_id: OTHER, event_type: "analytics.visits.daily_recorded", occurred_at: daysAgo(1), metadata: {activeUsers: 999}},
@@ -75,7 +77,11 @@ describe("HQ summary", () => {
     expect(rc.name).toBe("Rabbit Care");
     expect(rc.googleVisitors).toEqual({last7: 15, previous7: 4});
     expect(rc.sales30).toEqual([{currency: "GBP", amountMinor: 5289, count: 1}]);
-    expect(rc.appDownloads30).toEqual([{app: "Plotly", downloads: 3}]);
+    expect(rc.appDownloads30).toEqual([{app: "Plotly", appId: "6765840050", downloads: 3}]);
+    expect(rc.appSales30).toEqual([
+      {app: "Plotly", appId: "6765840050", currency: "GBP", amountMinor: 549, units: 3, subscriptions: 2},
+      {app: "Plotly", appId: "6765840050", currency: "USD", amountMinor: 120, units: 0, subscriptions: 0},
+    ]);
     expect(rc.social).toEqual([{platform: "facebook", name: "RabbitCare.co.uk", followers: 734, date: daysAgo(0).slice(0, 10)}]);
     expect(rc.alerts[0].title).toContain("traffic fell");
     expect(rc.connections).toEqual([{provider: "stripe", account: "Rabbit Care", status: "expired", lastSync: daysAgo(3)}]);

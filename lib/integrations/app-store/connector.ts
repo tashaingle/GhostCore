@@ -6,7 +6,7 @@ import type {
 } from "../connector";
 import {AppStoreClient, AppStoreError} from "./client";
 import {APP_STORE_LIMITS} from "./config";
-import {translateAppStoreDownloads, translateAppStoreReview} from "./translator";
+import {translateAppStoreDownloads, translateAppStoreReview, translateAppStoreSales} from "./translator";
 import {REPLY_CHECK_DAYS, translateReviewReply} from "../review-replies";
 import type {AppStoreReview, AppStoreSettings} from "./types";
 
@@ -151,12 +151,12 @@ export class AppStoreConnector implements IntegrationConnector {
     };
   }
   /**
-   * Daily downloads for the chosen apps: a month back on the first sync, then the last week, so
+   * Daily downloads and money for the chosen apps: a month back on the first sync, then the last week, so
    * reports Apple publishes late are still picked up. A problem here never stops reviews syncing.
    */
   private async downloads(
     vendorNumber: string,
-    apps: {appId: string; name: string}[],
+    apps: {appId: string; name: string; sku?: string}[],
     ctx: TranslationContext,
     now: Date,
   ) {
@@ -164,6 +164,7 @@ export class AppStoreConnector implements IntegrationConnector {
         ? APP_STORE_LIMITS.downloadDays
         : APP_STORE_LIMITS.initialDownloadDays,
       byId = new Map(apps.map((app) => [app.appId, app])),
+      appBySku = await this.skus(apps),
       events = [];
     let received = 0,
       filtered = 0,
@@ -175,10 +176,18 @@ export class AppStoreConnector implements IntegrationConnector {
         .toISOString()
         .slice(0, 10);
       try {
-        for (const row of await this.reportsClient.downloads(vendorNumber, day)) {
+        const report = await this.reportsClient.dailyReport(vendorNumber, day, appBySku);
+        for (const row of report.downloads) {
           received++;
           const app = byId.get(row.appId),
             event = app ? translateAppStoreDownloads(row, app, ctx) : null;
+          if (event) events.push(event);
+          else filtered++;
+        }
+        for (const row of report.sales) {
+          received++;
+          const app = byId.get(row.appId),
+            event = app ? translateAppStoreSales(row, app, ctx) : null;
           if (event) events.push(event);
           else filtered++;
         }
@@ -189,5 +198,23 @@ export class AppStoreConnector implements IntegrationConnector {
       }
     }
     return {events, received, filtered, error};
+  }
+  /**
+   * The chosen apps by SKU, so in-app purchases and subscriptions can be credited to their app.
+   * Apps saved before SKUs were kept are looked up again; if that fails, only paid downloads count.
+   */
+  private async skus(apps: {appId: string; sku?: string}[]) {
+    let known = apps;
+    if (apps.some((app) => !app.sku)) {
+      try {
+        const fresh = new Map((await this.client.apps()).map((app) => [app.appId, app.sku]));
+        known = apps.map((app) => ({...app, sku: app.sku ?? fresh.get(app.appId)}));
+      } catch {
+        // Reviews already proved the key works; a failed lookup only loses in-app purchases.
+      }
+    }
+    return new Map(
+      known.filter((app) => app.sku).map((app) => [app.sku as string, app.appId] as const),
+    );
   }
 }

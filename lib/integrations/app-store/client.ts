@@ -2,7 +2,7 @@ import "server-only";
 import {gunzipSync} from "node:zlib";
 import {APP_STORE_API, APP_STORE_LIMITS} from "./config";
 import {AppStoreKeyError, appStoreToken} from "./key";
-import type {AppStoreApp, AppStoreKey, AppStoreReview, DownloadDay} from "./types";
+import type {AppStoreApp, AppStoreKey, AppStoreReview, DownloadDay, SalesDay} from "./types";
 
 export type AppStoreErrorKind =
   "unauthorized" | "permission" | "rate_limit" | "timeout" | "provider";
@@ -26,6 +26,9 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DOWNLOAD_TYPES = new Set(["1", "1F", "1T", "F1", "1E", "1EP", "1EU", "1-B", "F1-B"]);
 const REDOWNLOAD_TYPES = new Set(["3", "3F", "3T", "F3"]);
 const UPDATE_TYPES = new Set(["7", "7F", "7T", "F7"]);
+/** Auto-renewing subscriptions. Other in-app purchases (IA1, IA9, IAC, FI1…) count as purchases. */
+const SUBSCRIPTION_TYPES = new Set(["IAY", "FI2"]);
+const SKU = /^[ -~]{1,100}$/;
 
 export function appStoreVendorNumber(value: string) {
   const vendor = value.trim();
@@ -39,21 +42,52 @@ export function appStoreVendorNumber(value: string) {
 
 /** Apple's daily sales summary (tab-separated) as downloads per app. In-app purchases are left out. */
 export function parseSalesSummary(text: string, day: string): DownloadDay[] {
+  return parseSalesReport(text, day).downloads;
+}
+
+/**
+ * Apple's daily sales summary as downloads and money per app. In-app purchase and subscription rows
+ * carry their own Apple Identifier, with the app named only by its SKU (Parent Identifier), so pass
+ * the apps' SKUs to count those. Proceeds are Apple's per-unit "Developer Proceeds" times units.
+ */
+export function parseSalesReport(
+  text: string,
+  day: string,
+  appBySku: ReadonlyMap<string, string> = new Map(),
+): {downloads: DownloadDay[]; sales: SalesDay[]} {
   const [header, ...rows] = text.split(/\r?\n/).filter((line) => line.trim());
-  if (!header) return [];
+  if (!header) return {downloads: [], sales: []};
   const columns = header.split("\t").map((name) => name.trim()),
     at = (name: string) => columns.indexOf(name),
     type = at("Product Type Identifier"),
     units = at("Units"),
-    app = at("Apple Identifier");
-  if (type < 0 || units < 0 || app < 0) return [];
-  const byApp = new Map<string, DownloadDay>();
+    app = at("Apple Identifier"),
+    parent = at("Parent Identifier"),
+    proceeds = at("Developer Proceeds"),
+    currency = at("Currency of Proceeds");
+  if (type < 0 || units < 0 || app < 0) return {downloads: [], sales: []};
+  const byApp = new Map<string, DownloadDay>(),
+    money = new Map<string, {units: number; subscriptions: number; proceeds: Map<string, number>}>();
   for (const row of rows) {
     const cells = row.split("\t"),
       kind = cells[type]?.trim() ?? "",
       count = Number(cells[units]),
       id = cells[app]?.trim() ?? "";
     if (!APP_ID.test(id) || !Number.isFinite(count)) continue;
+    const perUnit = proceeds < 0 ? 0 : Number(cells[proceeds]),
+      paidIn = currency < 0 ? "" : (cells[currency]?.trim().toUpperCase() ?? "");
+    if (Number.isFinite(perUnit) && perUnit !== 0 && /^[A-Z]{3}$/.test(paidIn)) {
+      // Paid downloads are named by their own id; in-app purchases by their app's SKU.
+      const parentSku = parent < 0 ? "" : (cells[parent]?.trim() ?? ""),
+        owner = parentSku && SKU.test(parentSku) ? appBySku.get(parentSku) : id;
+      if (owner) {
+        const m = money.get(owner) ?? {units: 0, subscriptions: 0, proceeds: new Map<string, number>()};
+        m.units += count;
+        if (SUBSCRIPTION_TYPES.has(kind)) m.subscriptions += count;
+        m.proceeds.set(paidIn, (m.proceeds.get(paidIn) ?? 0) + Math.round(perUnit * count * 100));
+        money.set(owner, m);
+      }
+    }
     const found = byApp.get(id) ?? {appId: id, day, downloads: 0, redownloads: 0, updates: 0};
     if (DOWNLOAD_TYPES.has(kind)) found.downloads += count;
     else if (REDOWNLOAD_TYPES.has(kind)) found.redownloads += count;
@@ -61,7 +95,16 @@ export function parseSalesSummary(text: string, day: string): DownloadDay[] {
     else continue;
     byApp.set(id, found);
   }
-  return [...byApp.values()];
+  return {
+    downloads: [...byApp.values()],
+    sales: [...money].map(([appId, m]) => ({
+      appId,
+      day,
+      units: m.units,
+      subscriptions: m.subscriptions,
+      proceeds: [...m.proceeds].map(([c, amountMinor]) => ({currency: c, amountMinor})),
+    })),
+  };
 }
 
 /** Apps, reviews and sales reports only. Review replies and every non-GET request are refused before any request. */
@@ -187,10 +230,10 @@ export class AppStoreClient {
   }
   async apps(): Promise<AppStoreApp[]> {
     const found: AppStoreApp[] = [];
-    let next: string | undefined = `${APP_STORE_API}/v1/apps?fields[apps]=name,bundleId&limit=200`;
+    let next: string | undefined = `${APP_STORE_API}/v1/apps?fields[apps]=name,bundleId,sku&limit=200`;
     for (let page = 0; page < 2 && next && found.length < APP_STORE_LIMITS.storedApps; page++) {
       const body: {
-        data?: {id?: string; attributes?: {name?: string; bundleId?: string}}[];
+        data?: {id?: string; attributes?: {name?: string; bundleId?: string; sku?: string}}[];
         links?: {next?: string};
       } = await this.call(next);
       for (const app of body.data ?? []) {
@@ -201,6 +244,7 @@ export class AppStoreClient {
           appId: app.id,
           name: app.attributes?.name?.trim().slice(0, 120) || bundleId || app.id,
           bundleId: BUNDLE.test(bundleId) ? bundleId : "",
+          ...(app.attributes?.sku && SKU.test(app.attributes.sku) ? {sku: app.attributes.sku} : {}),
         });
       }
       next = body.links?.next;
@@ -225,6 +269,14 @@ export class AppStoreClient {
    * ready yet, so that reads as no downloads. Needs a key with the Sales or Finance role.
    */
   async downloads(vendorNumber: string, day: string): Promise<DownloadDay[]> {
+    return (await this.dailyReport(vendorNumber, day)).downloads;
+  }
+  /** One day's downloads and money per app (see parseSalesReport). Same request as downloads(). */
+  async dailyReport(
+    vendorNumber: string,
+    day: string,
+    appBySku?: ReadonlyMap<string, string>,
+  ): Promise<{downloads: DownloadDay[]; sales: SalesDay[]}> {
     if (!DAY.test(day)) throw new AppStoreError("provider", "That report date is not valid.");
     const params = new URLSearchParams({
         "filter[frequency]": "DAILY",
@@ -248,7 +300,7 @@ export class AppStoreClient {
       if (error instanceof AppStoreError) throw error;
       throw new AppStoreError("timeout", "App Store Connect timed out.");
     }
-    if (response.status === 404) return [];
+    if (response.status === 404) return {downloads: [], sales: []};
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as ApiErrors | null,
         detail = (body?.errors?.[0]?.detail ?? "").slice(0, 180);
@@ -280,7 +332,7 @@ export class AppStoreClient {
     const bytes = Buffer.from(await response.arrayBuffer());
     try {
       const plain = bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes;
-      return parseSalesSummary(plain.toString("utf8"), day);
+      return parseSalesReport(plain.toString("utf8"), day, appBySku);
     } catch {
       throw new AppStoreError("provider", "Apple's sales report couldn't be read.");
     }

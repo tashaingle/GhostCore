@@ -2,6 +2,8 @@ export type AppStoreApp = {
   appId: string;
   name: string;
   bundleId: string;
+  /** The app's SKU in App Store Connect. Apple's sales report names in-app purchases' app by it. */
+  sku?: string;
   selected?: boolean;
 };
 
@@ -48,4 +50,16 @@ export type DownloadDay = {
   downloads: number;
   redownloads: number;
   updates: number;
+};
+
+/** One app's money on one day, from Apple's daily sales summary: paid downloads, in-app purchases and subscriptions. */
+export type SalesDay = {
+  appId: string;
+  day: string;
+  /** Paid units, net of refunds. */
+  units: number;
+  /** Of those, auto-renewing subscription units (new and renewals). */
+  subscriptions: number;
+  /** Developer proceeds (after Apple's cut) in hundredths, per currency Apple pays in. */
+  proceeds: {currency: string; amountMinor: number}[];
 };

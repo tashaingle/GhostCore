@@ -1,6 +1,6 @@
 import type {TranslationContext} from "../connector";
 import type {NormalisedEventInput} from "@/types/events";
-import type {AppStoreReview, DownloadDay} from "./types";
+import type {AppStoreReview, DownloadDay, SalesDay} from "./types";
 
 const clean = (value: string, max: number) =>
   value
@@ -77,6 +77,43 @@ export function translateAppStoreDownloads(
       downloads: input.downloads,
       redownloads: input.redownloads,
       updates: input.updates,
+    },
+  };
+}
+
+const money = (p: {currency: string; amountMinor: number}) =>
+  new Intl.NumberFormat("en-GB", {style: "currency", currency: p.currency}).format(p.amountMinor / 100);
+
+/** One app's App Store money for one day. Proceeds are after Apple's cut, in the currencies Apple pays. */
+export function translateAppStoreSales(
+  input: SalesDay,
+  app: {appId: string; name: string},
+  context: TranslationContext,
+): NormalisedEventInput | null {
+  const name = clean(app.name || app.appId, 80);
+  if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(input.day)) return null;
+  const proceeds = input.proceeds.filter((p) => /^[A-Z]{3}$/.test(p.currency) && p.amountMinor);
+  if (!proceeds.length && !input.units) return null;
+  const total = proceeds.map(money).join(" + ") || "no proceeds";
+  return {
+    organisationId: context.organisationId,
+    integrationId: context.integrationId,
+    source: "app_store",
+    category: "finance",
+    eventType: "app_store.sales.daily_recorded",
+    title: `App Store · ${name} · ${total}`.slice(0, 200),
+    description: `${count(input.units, "paid purchase", "paid purchases")}${input.subscriptions ? `, ${count(input.subscriptions, "of them a subscription", "of them subscriptions")}` : ""}. Proceeds after Apple's cut.`,
+    severity: "info",
+    occurredAt: `${input.day}T12:00:00.000Z`,
+    externalId: `app_store:sales:${app.appId}:${input.day}`,
+    rawPayload: {reportingDate: input.day},
+    metadata: {
+      appId: app.appId,
+      sourceEntityName: name,
+      reportingDate: input.day,
+      units: input.units,
+      subscriptions: input.subscriptions,
+      proceeds,
     },
   };
 }

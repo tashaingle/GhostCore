@@ -17,7 +17,9 @@ export interface OrganisationSummary {
   googleVisitors: {last7: number; previous7: number} | null;
   search: {clicks: number; impressions: number; position: number | null; from: string; to: string} | null;
   sales30: {currency: string; amountMinor: number; count: number}[];
-  appDownloads30: {app: string; downloads: number}[];
+  appDownloads30: {app: string; appId: string; downloads: number}[];
+  /** App Store proceeds (after Apple's cut) per app and currency, in hundredths. */
+  appSales30: {app: string; appId: string; currency: string; amountMinor: number; units: number; subscriptions: number}[];
   social: {platform: string; name: string; followers: number | null; date: string}[];
   alerts: {title: string; severity: string; date: string; source: string}[];
   connections: {provider: string; account: string | null; status: string; lastSync: string | null}[];
@@ -44,7 +46,9 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
     db.from("integrations")
       .select("organisation_id,provider,provider_account_name,status,last_sync_at")
       .in("organisation_id", ids)
-      .neq("provider", "manual"),
+      .neq("provider", "manual")
+      // A connection someone disconnected (often replaced by a new one) isn't a problem to report.
+      .neq("status", "disconnected"),
     db.from("events")
       .select("organisation_id,event_type,occurred_at,metadata")
       .in("organisation_id", ids)
@@ -53,6 +57,7 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
         "google_search_console.performance_summary",
         "stripe.payment_succeeded",
         "app_store.downloads.daily_recorded",
+        "app_store.sales.daily_recorded",
         "meta_social.facebook.performance.daily_recorded",
         "meta_social.instagram.performance.daily_recorded",
       ])
@@ -106,10 +111,31 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
       sales.set(currency, s);
     }
 
-    const apps = new Map<string, number>();
+    const apps = new Map<string, {app: string; appId: string; downloads: number}>();
     for (const e of ofType("app_store.downloads.daily_recorded")) {
-      const app = str(meta(e).sourceEntityName) || "App";
-      apps.set(app, (apps.get(app) ?? 0) + num(meta(e).downloads));
+      const app = str(meta(e).sourceEntityName) || "App", appId = str(meta(e).appId);
+      const a = apps.get(appId || app) ?? {app, appId, downloads: 0};
+      a.downloads += num(meta(e).downloads);
+      apps.set(appId || app, a);
+    }
+
+    const appSales = new Map<string, OrganisationSummary["appSales30"][number]>();
+    for (const e of ofType("app_store.sales.daily_recorded")) {
+      const m = meta(e), app = str(m.sourceEntityName) || "App", appId = str(m.appId);
+      const proceeds = Array.isArray(m.proceeds) ? (m.proceeds as Meta[]) : [];
+      for (const p of proceeds) {
+        const currency = str(p.currency).toUpperCase();
+        if (!/^[A-Z]{3}$/.test(currency)) continue;
+        const key = `${appId || app}|${currency}`;
+        const s = appSales.get(key) ?? {app, appId, currency, amountMinor: 0, units: 0, subscriptions: 0};
+        s.amountMinor += num(p.amountMinor);
+        // Units are per day, not per currency: count them once, on the day's first currency.
+        if (p === proceeds[0]) {
+          s.units += num(m.units);
+          s.subscriptions += num(m.subscriptions);
+        }
+        appSales.set(key, s);
+      }
     }
 
     // Latest daily record per page/account (events are newest first).
@@ -133,7 +159,8 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
       googleVisitors,
       search,
       sales30: [...sales].map(([currency, s]) => ({currency, ...s})),
-      appDownloads30: [...apps].map(([app, downloads]) => ({app, downloads})),
+      appDownloads30: [...apps.values()],
+      appSales30: [...appSales.values()],
       social: [...social.values()],
       alerts: (alertEvents.data ?? [])
         .filter((e) => e.organisation_id === org.id)

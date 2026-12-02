@@ -92,6 +92,11 @@ export default function PrivacyPage() {
             only if you click Allow on the cookie banner. It measures visits to those pages; it is
             never used inside the app. <CookieChoiceButton />.
           </li>
+          <li>
+            Visits to our home and policy pages are also counted with Vercel Web Analytics, which uses no cookies and
+            does not identify you: it records the page visited, the site you came from, and broad details such as
+            country, browser and device type. It is never used inside the app or on the sign-in pages.
+          </li>
         </ul>
 
         <h2>3. How we use information</h2>

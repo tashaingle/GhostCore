@@ -2,6 +2,7 @@ import type {Metadata} from "next";
 import {Bricolage_Grotesque, Geist, Geist_Mono, Instrument_Serif} from "next/font/google";
 import "./globals.css";
 import {Analytics} from "@/components/analytics";
+import {SiteAnalytics} from "./vercel-analytics";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -50,6 +51,7 @@ export default function RootLayout({
       <body className="min-h-full bg-zinc-100 text-zinc-950">
         {children}
         <Analytics />
+        <SiteAnalytics />
       </body>
     </html>
   );

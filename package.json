@@ -17,6 +17,7 @@
     "@sentry/nextjs": "11.6.0",
     "@supabase/ssr": "^0.12.3",
     "@supabase/supabase-js": "^2.110.9",
+    "@vercel/analytics": "^2.0.1",
     "lucide-react": "1.49.0",
     "mcp-handler": "2.3.0",
     "motion": "^14.0.0",

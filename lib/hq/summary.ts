@@ -23,6 +23,7 @@ export interface OrganisationSummary {
   connections: {provider: string; account: string | null; status: string; lastSync: string | null}[];
 }
 
+const GOOD_NEWS_SOURCES = new Set(["google_analytics", "stripe", "app_store", "google_play", "meta_social"]);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const day = (offset: number, now: Date) => new Date(now.getTime() - offset * 86_400_000).toISOString();
@@ -62,9 +63,11 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
       .select("organisation_id,title,severity,occurred_at,source")
       .in("organisation_id", ids)
       .in("severity", ["critical", "warning", "good"])
+      // Metric Mage's own job notices and the Shopify test store are not about the business.
+      .not("source", "in", "(ghost,shopify)")
       .gte("occurred_at", since14)
       .order("occurred_at", {ascending: false})
-      .limit(200),
+      .limit(300),
   ]);
   for (const r of [orgs, integrations, metricEvents, alertEvents]) if (r.error) throw new Error(r.error.message);
 
@@ -134,6 +137,10 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
       social: [...social.values()],
       alerts: (alertEvents.data ?? [])
         .filter((e) => e.organisation_id === org.id)
+        // Good news only where it's meaningful (not every deploy, CI pass or indexed page).
+        .filter((e) => e.severity !== "good" || GOOD_NEWS_SOURCES.has(e.source))
+        // The same alert can repeat daily: keep only the newest of each.
+        .filter((e, i, list) => list.findIndex((x) => x.organisation_id === e.organisation_id && x.title === e.title) === i)
         .slice(0, 8)
         .map((e) => ({title: e.title, severity: e.severity, date: e.occurred_at.slice(0, 10), source: e.source})),
       connections: (integrations.data ?? [])

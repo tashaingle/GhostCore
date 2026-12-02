@@ -19,6 +19,7 @@ function fakeDb(tables: Record<string, Record<string, unknown>[]>) {
         select(s: string) { select = s; return builder; },
         in(col: string, vals: unknown[]) { call.ins[col] = vals; return builder; },
         neq() { return builder; },
+        not() { return builder; },
         gte() { return builder; },
         order() { return builder; },
         limit() { return builder; },

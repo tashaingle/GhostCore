@@ -37,11 +37,36 @@ export function allowedOrganisations(): string[] {
     .filter((s) => /^[0-9a-f-]{36}$/i.test(s));
 }
 
-export async function organisationSummaries(db: Db, ids: string[], now = new Date()): Promise<OrganisationSummary[]> {
+/** The periods HQ can ask for. Sales and downloads (the *30 fields) cover this many days; the rest stay fixed. */
+export const PERIODS = [7, 30, 365] as const;
+export const periodDays = (v: string | null) => (PERIODS as readonly number[]).includes(Number(v)) ? Number(v) : 30;
+
+const MONEY_TYPES = ["stripe.payment_succeeded", "app_store.downloads.daily_recorded", "app_store.sales.daily_recorded"];
+
+/** Sales and downloads over the period, read 1,000 rows at a time so a year isn't cut short. */
+async function moneyEvents(db: Db, ids: string[], since: string) {
+  const rows: {organisation_id: string; event_type: string; occurred_at: string; metadata: unknown}[] = [];
+  for (let from = 0; from < 50_000; from += 1000) {
+    const page = await db.from("events")
+      .select("organisation_id,event_type,occurred_at,metadata")
+      .in("organisation_id", ids)
+      .in("event_type", MONEY_TYPES)
+      .gte("occurred_at", since)
+      .order("occurred_at", {ascending: false})
+      .order("id", {ascending: true})
+      .range(from, from + 999);
+    if (page.error) throw new Error(page.error.message);
+    rows.push(...(page.data ?? []));
+    if ((page.data ?? []).length < 1000) break;
+  }
+  return rows;
+}
+
+export async function organisationSummaries(db: Db, ids: string[], now = new Date(), days = 30): Promise<OrganisationSummary[]> {
   if (!ids.length) return [];
   const since30 = day(30, now), since14 = day(14, now), since7 = day(7, now);
 
-  const [orgs, integrations, metricEvents, alertEvents] = await Promise.all([
+  const [orgs, integrations, metricEvents, alertEvents, money] = await Promise.all([
     db.from("organisations").select("id,name").in("id", ids),
     db.from("integrations")
       .select("organisation_id,provider,provider_account_name,status,last_sync_at")
@@ -55,9 +80,6 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
       .in("event_type", [
         "analytics.visits.daily_recorded",
         "google_search_console.performance_summary",
-        "stripe.payment_succeeded",
-        "app_store.downloads.daily_recorded",
-        "app_store.sales.daily_recorded",
         "meta_social.facebook.performance.daily_recorded",
         "meta_social.instagram.performance.daily_recorded",
       ])
@@ -73,11 +95,12 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
       .gte("occurred_at", since14)
       .order("occurred_at", {ascending: false})
       .limit(300),
+    moneyEvents(db, ids, day(days, now)),
   ]);
   for (const r of [orgs, integrations, metricEvents, alertEvents]) if (r.error) throw new Error(r.error.message);
 
   return (orgs.data ?? []).map((org) => {
-    const events = (metricEvents.data ?? []).filter((e) => e.organisation_id === org.id);
+    const events = [...(metricEvents.data ?? []), ...money].filter((e) => e.organisation_id === org.id);
     const meta = (e: {metadata: unknown}) => (e.metadata ?? {}) as Meta;
     const ofType = (t: string) => events.filter((e) => e.event_type === t);
 

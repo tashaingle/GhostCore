@@ -61,7 +61,7 @@ describe("App Store sales", () => {
   });
 
   it("turns a day's sales into one event per app and day", () => {
-    const context = {organisationId: "11111111-1111-4111-8111-111111111111", integrationId: "22222222-2222-4222-8222-222222222222"};
+    const context = {organisationId: "11111111-1111-4111-8111-111111111111", integrationId: "22222222-2222-4222-8222-222222222222", receivedAt: "2026-12-01T06:00:00.000Z"};
     const event = translateAppStoreSales(
       {appId: UNSEEN, day: DAY, units: 5, subscriptions: 3, proceeds: [{currency: "GBP", amountMinor: 638}]},
       {appId: UNSEEN, name: "Unseen Earth"},

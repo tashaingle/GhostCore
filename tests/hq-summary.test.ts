@@ -23,6 +23,7 @@ function fakeDb(tables: Record<string, Record<string, unknown>[]>) {
         gte() { return builder; },
         order() { return builder; },
         limit() { return builder; },
+        range() { return builder; },
         then(resolve: (r: {data: unknown[]; error: null}) => void) {
           let rows = tables[table] ?? [];
           if (table === "events") rows = rows.filter((r) => (select.includes("title") ? "title" in r : !("title" in r)));

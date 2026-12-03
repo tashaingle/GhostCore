@@ -30,6 +30,8 @@ const insightSchema = z.object({
   name: z.string(),
   period: z.string().optional(),
   values: z.array(insightValueSchema).default([]),
+  // metric_type=total_value answers with one total for the whole range instead of daily values.
+  total_value: z.object({value: z.unknown()}).optional(),
 });
 
 function num(v: unknown): number | null {
@@ -47,7 +49,7 @@ function dayMetrics(
     const match =
       row.values.find((v) => v.end_time?.startsWith(date)) ?? row.values[row.values.length - 1];
     if (!match) {
-      out[row.name] = null;
+      out[row.name] = row.total_value ? num(row.total_value.value) : null;
       continue;
     }
     if (typeof match.value === "object" && match.value && !Array.isArray(match.value)) {
@@ -273,6 +275,8 @@ export class MetaSocialClient {
           if (v.end_time) dates.add(v.end_time.slice(0, 10));
         }
       }
+      // A small or quiet Page can have no daily figures: still record the day, so its followers count.
+      if (!dates.size) dates.add(until);
       return [...dates].sort().map((date) => ({
         kind: "page_metric" as const,
         platform: "facebook" as const,
@@ -289,6 +293,11 @@ export class MetaSocialClient {
     }
   }
 
+  /**
+   * Yesterday's Instagram activity plus today's follower count. Meta now answers user insights with
+   * one total per range, so this asks for a single day. If Meta won't give the activity figures (a
+   * retired metric, or an account too small for insights), the follower count is still recorded.
+   */
   async instagramDayInsights(
     igUserId: string,
     pageToken: string,
@@ -299,43 +308,24 @@ export class MetaSocialClient {
     const prev = this.token;
     this.token = pageToken;
     try {
-      const rows = (await this.graph(
-        `${igUserId}/insights`,
-        {
-          metric: IG_USER_DAY_METRICS.join(","),
-          period: "day",
-          since,
-          until,
-          metric_type: "total_value",
-        },
-        insightSchema,
-        true,
-      )) as z.infer<typeof insightSchema>[];
-
-      // Fallback without metric_type for older graph behaviour
-      const effective =
-        rows.length > 0
-          ? rows
-          : ((await this.graph(
-              `${igUserId}/insights`,
-              {metric: IG_USER_DAY_METRICS.join(","), period: "day", since, until},
-              insightSchema,
-              true,
-            )) as z.infer<typeof insightSchema>[]);
-
-      const dates = new Set<string>();
-      for (const row of effective) {
-        for (const v of row.values) {
-          if (v.end_time) dates.add(v.end_time.slice(0, 10));
-        }
-      }
-      // If Meta returns single total values without end_time, emit one day (until)
-      if (!dates.size && effective.length) {
-        dates.add(until);
+      const end = new Date(`${until}T00:00:00Z`);
+      const dayBefore = new Date(end.getTime() - 86_400_000).toISOString().slice(0, 10);
+      const date = dayBefore < since ? until : dayBefore;
+      let rows: z.infer<typeof insightSchema>[] = [];
+      try {
+        rows = (await this.graph(
+          `${igUserId}/insights`,
+          {metric: IG_USER_DAY_METRICS.join(","), period: "day", metric_type: "total_value", since: date, until},
+          insightSchema,
+          true,
+        )) as z.infer<typeof insightSchema>[];
+      } catch (error) {
+        // An expired login or Meta's rate limit is a real failure; anything else only loses the activity figures.
+        if (error instanceof MetaSocialError && (error.kind === "unauthorized" || error.kind === "rate_limit")) throw error;
       }
 
       const profile = await this.igProfile(igUserId, pageToken);
-      return [...dates].sort().map((date) => ({
+      return [{
         kind: "instagram_metric" as const,
         platform: "instagram" as const,
         assetId: igUserId,
@@ -344,19 +334,11 @@ export class MetaSocialClient {
         entityName: profile.username ?? profile.name,
         date,
         metrics: {
-          ...dayMetrics(effective, date),
+          ...dayMetrics(rows, date),
           followers: profile.followers_count ?? null,
           mediaCount: profile.media_count ?? null,
         },
-      }));
-    } catch (error) {
-      if (
-        error instanceof MetaSocialError &&
-        (error.kind === "permission" || error.kind === "invalid_parameter")
-      ) {
-        return [];
-      }
-      throw error;
+      }];
     } finally {
       this.token = prev;
     }

@@ -96,10 +96,9 @@ export class MetaSocialConnector implements IntegrationConnector {
             failed.push(asset.id);
             continue;
           }
-          const [accountMetrics, mediaMetrics] = await Promise.all([
-            this.client.instagramDayInsights(asset.id, token, since, until, asset.name),
-            this.client.instagramRecentMedia(asset.id, token),
-          ]);
+          const accountMetrics = await this.client.instagramDayInsights(asset.id, token, since, until, asset.name);
+          // Post figures are a bonus: if Meta won't give them, keep the account's followers anyway.
+          const mediaMetrics = await this.client.instagramRecentMedia(asset.id, token).catch(() => []);
           records.push(...accountMetrics, ...mediaMetrics);
         }
       } catch {

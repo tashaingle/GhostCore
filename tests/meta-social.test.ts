@@ -147,3 +147,47 @@ describe("Facebook Page metrics", () => {
     expect(META_SOCIAL_PERMISSIONS_DEFAULT).toContain("read_insights");
   });
 });
+
+describe("Instagram and Page daily figures", () => {
+  // A fake Graph API: answers each path with the given body (or a Meta error).
+  const fakeGraph = (answers: Record<string, unknown>) => {
+    const asked: URL[] = [];
+    const request = (async (input: string | URL) => {
+      const url = new URL(String(input));
+      asked.push(url);
+      const key = Object.keys(answers).find((k) => url.pathname.endsWith(k)) ?? "";
+      const body = answers[key] ?? {error: {code: 100, message: "Unknown"}};
+      return new Response(JSON.stringify(body), {status: (body as {error?: unknown}).error ? 400 : 200});
+    }) as typeof fetch;
+    return {request, asked};
+  };
+
+  it("never asks Instagram for the retired impressions metric", async () => {
+    const {MetaSocialClient} = await import("@/lib/integrations/meta-social/client");
+    const {request, asked} = fakeGraph({
+      "/ig-1/insights": {data: [{name: "reach", period: "day", total_value: {value: 42}}]},
+      "/ig-1": {id: "ig-1", username: "acme", followers_count: 185, media_count: 9},
+    });
+    const [day] = await new MetaSocialClient("user", request).instagramDayInsights("ig-1", "page-token", "2026-11-26", "2026-12-03");
+    expect(asked[0].searchParams.get("metric")).not.toContain("impressions");
+    expect(day).toMatchObject({date: "2026-12-02", metrics: {reach: 42, followers: 185, mediaCount: 9}});
+  });
+
+  it("still records followers when Meta refuses the activity figures", async () => {
+    const {MetaSocialClient} = await import("@/lib/integrations/meta-social/client");
+    const {request} = fakeGraph({
+      "/ig-1/insights": {error: {code: 100, message: "(#100) metric[0] must be one of the following values"}},
+      "/ig-1": {id: "ig-1", username: "acme", followers_count: 8},
+    });
+    const days = await new MetaSocialClient("user", request).instagramDayInsights("ig-1", "page-token", "2026-11-26", "2026-12-03");
+    expect(days).toHaveLength(1);
+    expect(days[0].metrics.followers).toBe(8);
+  });
+
+  it("records a quiet Facebook Page with no daily figures, so its followers count", async () => {
+    const {MetaSocialClient} = await import("@/lib/integrations/meta-social/client");
+    const {request} = fakeGraph({"/page-1/insights": {data: []}});
+    const days = await new MetaSocialClient("user", request).pageDayInsights("page-1", "page-token", "2026-11-26", "2026-12-03");
+    expect(days).toEqual([expect.objectContaining({kind: "page_metric", assetId: "page-1", date: "2026-12-03"})]);
+  });
+});

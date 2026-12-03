@@ -76,9 +76,11 @@ export const FB_PAGE_DAY_METRICS = [
   "page_video_views",
 ] as const;
 
-/** Instagram user insights (period=day). follower_count is lifetime on profile. */
+/**
+ * Instagram user insights for one day (period=day, metric_type=total_value). Followers come from the
+ * profile instead. "impressions" is retired, and asking for it makes Meta reject the whole call.
+ */
 export const IG_USER_DAY_METRICS = [
-  "impressions",
   "reach",
   "profile_views",
   "website_clicks",

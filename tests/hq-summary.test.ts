@@ -83,6 +83,15 @@ describe("HQ summary", () => {
       {app: "Plotly", appId: "6765840050", currency: "GBP", amountMinor: 549, units: 3, subscriptions: 2},
       {app: "Plotly", appId: "6765840050", currency: "USD", amountMinor: 120, units: 0, subscriptions: 0},
     ]);
+    // Daily sales for the trend chart: Stripe by London day, App Store by Apple's report day.
+    const ld = (iso: string) => new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/London"}).format(new Date(iso));
+    expect(rc.salesDaily).toEqual(expect.arrayContaining([
+      {day: ld(daysAgo(4)), source: "stripe", appId: null, currency: "GBP", amountMinor: 5289},
+      {day: daysAgo(2).slice(0, 10), source: "app_store", appId: "6765840050", currency: "GBP", amountMinor: 300},
+      {day: daysAgo(2).slice(0, 10), source: "app_store", appId: "6765840050", currency: "USD", amountMinor: 120},
+      {day: daysAgo(3).slice(0, 10), source: "app_store", appId: "6765840050", currency: "GBP", amountMinor: 249},
+    ]));
+    expect(rc.salesDaily).toHaveLength(4);
     expect(rc.social).toEqual([{platform: "facebook", name: "RabbitCare.co.uk", followers: 734, date: daysAgo(0).slice(0, 10)}]);
     expect(rc.alerts[0].title).toContain("traffic fell");
     expect(rc.connections).toEqual([{provider: "stripe", account: "Rabbit Care", status: "expired", lastSync: daysAgo(3)}]);

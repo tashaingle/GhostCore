@@ -20,6 +20,8 @@ export interface OrganisationSummary {
   appDownloads30: {app: string; appId: string; downloads: number}[];
   /** App Store proceeds (after Apple's cut) per app and currency, in hundredths. */
   appSales30: {app: string; appId: string; currency: string; amountMinor: number; units: number; subscriptions: number}[];
+  /** Stripe sales and App Store proceeds per London day over the period, for HQ's trend chart. */
+  salesDaily: {day: string; source: "stripe" | "app_store"; appId: string | null; currency: string; amountMinor: number}[];
   social: {platform: string; name: string; followers: number | null; date: string}[];
   alerts: {title: string; severity: string; date: string; source: string}[];
   connections: {provider: string; account: string | null; status: string; lastSync: string | null}[];
@@ -28,6 +30,7 @@ export interface OrganisationSummary {
 const GOOD_NEWS_SOURCES = new Set(["google_analytics", "stripe", "app_store", "google_play", "meta_social"]);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+const londonDay = (iso: string) => new Intl.DateTimeFormat("en-CA", {timeZone: "Europe/London"}).format(new Date(iso));
 const day = (offset: number, now: Date) => new Date(now.getTime() - offset * 86_400_000).toISOString();
 
 export function allowedOrganisations(): string[] {
@@ -125,9 +128,18 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
         }
       : null;
 
+    const daily = new Map<string, OrganisationSummary["salesDaily"][number]>();
+    const addDaily = (d: string, source: "stripe" | "app_store", appId: string | null, currency: string, amountMinor: number) => {
+      const key = `${d}|${source}|${appId}|${currency}`;
+      const row = daily.get(key) ?? {day: d, source, appId, currency, amountMinor: 0};
+      row.amountMinor += amountMinor;
+      daily.set(key, row);
+    };
+
     const sales = new Map<string, {amountMinor: number; count: number}>();
     for (const e of ofType("stripe.payment_succeeded")) {
       const currency = (str(meta(e).currency) || "gbp").toUpperCase();
+      addDaily(londonDay(e.occurred_at), "stripe", null, currency, num(meta(e).amountMinor));
       const s = sales.get(currency) ?? {amountMinor: 0, count: 0};
       s.amountMinor += num(meta(e).amountMinor);
       s.count += 1;
@@ -152,6 +164,8 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
         const key = `${appId || app}|${currency}`;
         const s = appSales.get(key) ?? {app, appId, currency, amountMinor: 0, units: 0, subscriptions: 0};
         s.amountMinor += num(p.amountMinor);
+        // App Store days are Apple's report days, stored at midday.
+        addDaily(e.occurred_at.slice(0, 10), "app_store", appId || null, currency, num(p.amountMinor));
         // Units are per day, not per currency: count them once, on the day's first currency.
         if (p === proceeds[0]) {
           s.units += num(m.units);
@@ -184,6 +198,7 @@ export async function organisationSummaries(db: Db, ids: string[], now = new Dat
       sales30: [...sales].map(([currency, s]) => ({currency, ...s})),
       appDownloads30: [...apps.values()],
       appSales30: [...appSales.values()],
+      salesDaily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
       social: [...social.values()],
       alerts: (alertEvents.data ?? [])
         .filter((e) => e.organisation_id === org.id)

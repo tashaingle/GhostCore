@@ -19,6 +19,18 @@ Start with list_projects to get project IDs. Most tools take an optional project
 Figures come from the tools each project has connected (Stripe, Google Analytics, Meta, Mailchimp and so on), compared with the previous period.
 add_todo changes data: always confirm the title, project, deadline and people with the user before calling it.`;
 
+/**
+ * Options for the MCP server. The tool list never changes while running, so the server says so
+ * (`listChanged: false`). Otherwise Claude opens a `subscriptions/listen` stream to hear about
+ * changes, the server holds it open, and Vercel cuts it at maxDuration as a timeout error, over
+ * and over. With nothing to listen for, the SDK answers that request at once and closes it.
+ */
+export const MCP_SERVER_OPTIONS = {
+  serverInfo: {name: "metric-mage", version: "1.0.0"},
+  instructions: MCP_INSTRUCTIONS,
+  capabilities: {tools: {listChanged: false}},
+};
+
 type ToolResult = {content: {type: "text"; text: string}[]; isError?: boolean};
 
 /** Runs one tool call as the connected person and turns the result into MCP content. */
